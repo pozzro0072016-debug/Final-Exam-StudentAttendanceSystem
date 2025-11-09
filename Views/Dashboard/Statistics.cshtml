@@ -1,0 +1,53 @@
+@model StudentAttendanceSystem.Models.AttendanceStatisticsViewModel
+@{
+    ViewData["Title"] = "Attendance Statistics";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+<div class="container mt-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2>Attendance Statistics</h2>
+        <a class="btn btn-outline-secondary" href="/Dashboard">Back</a>
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+            <table class="table table-sm mt-3">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Group</th>
+                        <th>Student</th>
+                        <th class="text-center">Present</th>
+                        <th class="text-center">Late</th>
+                        <th class="text-center">Absent</th>
+                        <th class="text-center">Rate</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (int i = 0; i < Model.Items.Count; i++) {
+                        var it = Model.Items[i];
+                        var total = it.PresentCount + it.LateCount + it.AbsentCount;
+                        var rate = total > 0 ? (double)(it.PresentCount + it.LateCount) / total * 100 : 0;
+                        var rateClass = rate switch
+                        {
+                            >= 90 => "text-success",
+                            >= 75 => "text-warning",
+                            _ => "text-danger"
+                        };
+                        <tr>
+                            <td>@(i+1)</td>
+                            <td>@(it.GroupName ?? "-")</td>
+                            <td>@(it.StudentName ?? ("#"+it.StudentId))</td>
+                            <td class="text-center"><span class="badge bg-success">@it.PresentCount</span></td>
+                            <td class="text-center"><span class="badge bg-warning text-dark">@it.LateCount</span></td>
+                            <td class="text-center"><span class="badge bg-danger">@it.AbsentCount</span></td>
+                            <td class="text-center @rateClass">@rate.ToString("F1")%</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>

@@ -1,0 +1,723 @@
+@{
+    ViewData["Title"] = "Dashboard";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+<div class="container-fluid mt-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2>Attendance Dashboard</h2>
+        <div>
+            <div class="btn-group me-2" role="group">
+                <button class="btn btn-sm btn-primary" id="btnAddSubject">Add Subject</button>
+                <button class="btn btn-sm btn-primary" id="btnAddGroup">Add Group</button>
+                <button class="btn btn-sm btn-primary" id="btnAddStudentToGroup">Add Student to Group</button>
+                <button class="btn btn-sm btn-primary" id="btnAddNewStudent">Add New Student</button>
+                <button class="btn btn-sm btn-primary" id="btnAddTimeslot">Add Timeslot</button>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-sm btn-outline-secondary" id="btnAddTeacher">Add Teacher</button>
+                <button class="btn btn-sm btn-outline-secondary" id="btnExportPdf">Export</button>
+                <button class="btn btn-sm btn-outline-secondary" id="btnStats">Statistics</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <div class="col-md-3">
+            <label>Group</label>
+            <select id="selectGroup" class="form-select"></select>
+        </div>
+        <div class="col-md-3">
+            <label>Subject</label>
+            <select id="selectSubject" class="form-select"></select>
+        </div>
+        <div class="col-md-3">
+            <label>Date</label>
+            <input type="date" id="inputDate" class="form-control" />
+        </div>
+    </div>
+        <div class="col-md-12">
+            <label>Session</label>
+            <div id="sessionButtons" class="btn-group d-flex flex-wrap" role="group" aria-label="Sessions"></div>
+            <input type="hidden" id="selectedSession" value="0" class="rounded-2" />
+            <small class="text-muted d-block mt-1">Each session: 1h20m + 10m break. Click a session to select.</small>
+        </div>
+
+    <div class="card">
+        <div class="card-body p-2">
+            <table class="table table-striped table-hover" id="studentsTable">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Photo</th>
+                        <th>Name</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- rows injected by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+
+<!-- Dialog partials included so they can be shown as modals -->
+<partial name="~/Views/Shared/Dialogs/AddSubject.cshtml" />
+<partial name="~/Views/Shared/Dialogs/AddGroup.cshtml" />
+<partial name="~/Views/Shared/Dialogs/AddStudentToGroup.cshtml" />
+<partial name="~/Views/Shared/Dialogs/AddNewStudent.cshtml" />
+<partial name="~/Views/Shared/Dialogs/AddTimeslot.cshtml" />
+<partial name="~/Views/Shared/Dialogs/ImagePreview.cshtml" />
+<partial name="~/Views/Shared/Dialogs/AddTeacher.cshtml" />
+<partial name="~/Views/Shared/Dialogs/ExportDialog.cshtml" />
+
+@section Scripts {
+    <script>
+        $(function () {
+            // initialize date
+            const today = new Date().toISOString().slice(0, 10);
+            $('#inputDate').val(today);
+
+            function loadSubjects(selectedId) {
+                console.log('Loading subjects, selected:', selectedId);
+                return $.getJSON('/Dashboard/GetSubjects').then(function (data) {
+                    if (!Array.isArray(data)) {
+                        console.error('Invalid subjects data received');
+                        return null;
+                    }
+
+                    const $s = $('#selectSubject');
+                    const prev = $s.val();
+                    console.log('Previous selection:', prev);
+                    
+                    $s.empty();
+                    
+                    // Add subjects
+                    $.each(data, function (i, it) { 
+                        if (it && it.id != null && it.name != null) {
+                            $s.append($('<option/>').val(it.id).text(it.name));
+                        }
+                    });
+
+                    // Selection priority:
+                    // 1. Explicitly requested ID (from new subject creation)
+                    // 2. Previously selected ID (if still exists)
+                    // 3. First subject in list
+                    let newSelection = null;
+                    
+                    // Convert selectedId to number if it's a string
+                    if (selectedId) {
+                        selectedId = parseInt(selectedId, 10);
+                    }
+                    
+                    if (selectedId && $s.find(`option[value="${selectedId}"]`).length) {
+                        console.log('Using requested ID:', selectedId);
+                        newSelection = selectedId;
+                    } else if (prev && $s.find(`option[value="${prev}"]`).length) {
+                        console.log('Using previous selection:', prev);
+                        newSelection = prev;
+                    } else if (data.length) {
+                        console.log('Using first subject:', data[0].id);
+                        newSelection = data[0].id;
+                    }
+
+                    console.log('New selection:', newSelection);
+                    
+                    if (newSelection != null) {
+                        $s.val(newSelection);
+                        // Always trigger change when loading with specific ID
+                        if (selectedId) {
+                            console.log('Triggering change event');
+                            $s.trigger('change');
+                        }
+                        // Otherwise only trigger if value actually changed
+                        else if (newSelection !== prev) {
+                            console.log('Selection changed, triggering change event');
+                            $s.trigger('change');
+                        }
+                    }
+
+                    return newSelection;
+                }).fail(function(jqXHR, textStatus, error) {
+                    console.error('Failed to load subjects:', error);
+                    return null;
+                });
+            }
+
+            function loadGroups(selectedId) {
+                return $.getJSON('/Dashboard/GetGroups').then(function (data) {
+                    if (!Array.isArray(data)) {
+                        console.error('Invalid groups data received');
+                        return;
+                    }
+
+                    const $g = $('#selectGroup');
+                    const prev = $g.val();
+                    $g.empty();
+                    
+                    // Add groups
+                    $.each(data, function (i, it) { 
+                        if (it && it.id != null && it.name != null) {
+                            $g.append($('<option/>').val(it.id).text(it.name));
+                        }
+                    });
+
+                    // Selection priority:
+                    // 1. Explicitly requested ID (from new group creation)
+                    // 2. Previously selected ID (if still exists)
+                    // 3. First group in list
+                    let newSelection = null;
+                    
+                    if (selectedId && $g.find(`option[value="${selectedId}"]`).length) {
+                        newSelection = selectedId;
+                    } else if (prev && $g.find(`option[value="${prev}"]`).length) {
+                        newSelection = prev;
+                    } else if (data.length) {
+                        newSelection = data[0].id;
+                    }
+
+                    if (newSelection != null) {
+                        $g.val(newSelection);
+                        // Trigger change event if selection changed
+                        if (newSelection !== prev) {
+                            $g.trigger('change');
+                        }
+                    }
+
+                    return newSelection;
+                }).fail(function(jqXHR, textStatus, error) {
+                    console.error('Failed to load groups:', error);
+                    return null;
+                });
+            }
+
+            function loadStudents(groupId) {
+                if (!groupId) {
+                    const $body = $('#studentsTable tbody');
+                    $body.empty();
+                    return Promise.resolve();
+                }
+                
+                console.log('Loading students for group:', groupId);
+                
+                return $.getJSON('/Dashboard/GetStudentsForGroup', { groupId: groupId }).then(function (response) {
+                    console.log('GetStudentsForGroup response:', response);
+                    
+                    const $body = $('#studentsTable tbody');
+                    $body.empty();
+                    
+                    if (!response.success) {
+                        console.error('Failed to load students:', response.error);
+                        return;
+                    }
+                    
+                    const students = response.students;
+                    if (!students || !students.length) {
+                        $body.append('<tr><td colspan="4" class="text-center">No students in this group</td></tr>');
+                        return;
+                    }
+                    
+                    $.each(students, function (i, s) {
+                        // create unique ids for radios so labels link correctly
+                        const idPresent = `status_${s.id}_present`;
+                        const idLate = `status_${s.id}_late`;
+                        const idAbsent = `status_${s.id}_absent`;
+                        const row = `<tr data-student-id="${s.id}">
+                            <td>${i+1}</td>
+                            <td><img src="${s.avatar}" class="img-thumbnail" style="width:48px;height:48px;cursor:pointer;" data-img="${s.avatar}"/></td>
+                            <td>${s.name}${s.email ? `<br><small class="text-muted">${s.email}</small>` : ''}</td>
+                            <td>
+                                <div class="form-check form-check-inline">
+                                    <input class="form-check-input att-present" type="radio" name="status_${s.id}" id="${idPresent}" value="present" checked>
+                                    <label class="att-label" for="${idPresent}"><span class="sr-only">Present</span></label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input class="form-check-input att-late" type="radio" name="status_${s.id}" id="${idLate}" value="late">
+                                    <label class="att-label" for="${idLate}"><span class="sr-only">Late</span></label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input class="form-check-input att-absent" type="radio" name="status_${s.id}" id="${idAbsent}" value="absent">
+                                    <label class="att-label" for="${idAbsent}"><span class="sr-only">Absent</span></label>
+                                </div>
+                            </td>
+                        </tr>`;
+                        $body.append(row);
+                    });
+
+                    // Re-attach event handlers for the new elements
+                    $('#studentsTable img').off('click').on('click', function () {
+                        const src = $(this).data('img');
+                        $('#imagePreviewModal img').attr('src', src);
+                        $('#imagePreviewModal').modal('show');
+                    });
+
+                    $('#studentsTable input[type=radio]').off('change').on('change', function () {
+                        const $tr = $(this).closest('tr');
+                        const studentId = $tr.data('student-id');
+                        const status = $(this).val();
+                        const groupId = $('#selectGroup').val();
+                        const subjectId = $('#selectSubject').val();
+                        const date = $('#inputDate').val();
+                        const session = parseInt($('#selectedSession').val() || 0);
+
+                        console.log('Updating attendance:', { studentId, groupId, subjectId, date, session, status });
+
+                        $.ajax({
+                            url: '/Dashboard/UpdateAttendance',
+                            method: 'POST',
+                            contentType: 'application/json',
+                            data: JSON.stringify({
+                                StudentId: studentId,
+                                SubjectId: subjectId,
+                                GroupId: groupId,
+                                Date: date,
+                                Session: session,
+                                Status: status
+                            }),
+                            success: function (res) {
+                                if (!res.success) {
+                                    alert('Failed to save attendance status');
+                                }
+                            },
+                            error: function () {
+                                alert('Failed to save attendance status');
+                            }
+                        });
+                    });
+
+                    // image click to show preview
+                    $('#studentsTable img').on('click', function () {
+                        const src = $(this).data('img');
+                        $('#imagePreviewModal img').attr('src', src);
+                        $('#imagePreviewModal').modal('show');
+                    });
+
+                    // status change handler
+                    $('#studentsTable input[type=radio]').on('change', function () {
+                        const $tr = $(this).closest('tr');
+                        const studentId = $tr.data('student-id');
+                        const status = $(this).val();
+                        const payload = {
+                            StudentId: studentId,
+                            SubjectId: $('#selectSubject').val(),
+                            GroupId: $('#selectGroup').val(),
+                            Date: $('#inputDate').val(),
+                            Session: parseInt($('#selectedSession').val() || 0),
+                            Status: status
+                        };
+                        $.ajax({ url: '/Dashboard/UpdateAttendance', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload), success: function (res) {
+                            // refresh attendance UI if needed
+                            loadAttendance();
+                            // Optionally update stats / show toast
+                        }, error: function () {
+                            alert('Failed to save attendance.');
+                        } });
+                    });
+                });
+            }
+
+            // Handle dropdown changes and reloads
+            $('#selectGroup').on('change', function () { 
+                const groupId = $(this).val();
+                loadStudents(groupId).then(() => {
+                    loadAttendance();
+                });
+            });
+
+            $('#selectSubject').on('change', function() {
+                loadAttendance();
+            });
+
+            $('#inputDate').on('change', function() {
+                loadAttendance();
+            });
+
+            // generate session buttons: 9 sessions, start 08:30, each session 80 minutes + 10 minutes break
+            function pad(n){ return n<10? '0'+n : n; }
+            function formatTime(d){ return pad(d.getHours())+ ':' + pad(d.getMinutes()); }
+            function generateSessions() {
+                const container = $('#sessionButtons');
+                container.empty();
+                const sessions = 9; // sessions 1..9
+                // base today at 08:30
+                const today = new Date();
+                const base = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 8, 30, 0, 0);
+                let start = new Date(base);
+                for (let i = 1; i <= sessions; i++) {
+                    const end = new Date(start.getTime() + 80*60000); // +80 minutes
+                    const label = `S${i} ${formatTime(start)}-${formatTime(end)}`; // 1-based session labels
+                    const $btn = $(`<button type="button" class="btn btn-outline-secondary btn-sm m-1" data-session="${i}">${label}</button>`);
+                    // click handler picks session
+                    $btn.on('click', function(){
+                        container.find('button').removeClass('btn-primary').addClass('btn-outline-secondary');
+                        $(this).removeClass('btn-outline-secondary').addClass('btn-primary');
+                        $('#selectedSession').val($(this).data('session'));
+                        // reload attendance for the newly selected session
+                        loadAttendance();
+                    });
+                    container.append($btn);
+                    // advance start by session + break (90 minutes)
+                    start = new Date(end.getTime() + 10*60000);
+                }
+
+                // default select nearest session by time (if current time within any session time choose it), otherwise first (session 1)
+                const now = new Date();
+                let chosen = 1;
+                start = new Date(base);
+                for (let i = 1; i <= sessions; i++){
+                    const end = new Date(start.getTime() + 80*60000);
+                    if (now >= start && now <= end) { chosen = i; break; }
+                    start = new Date(end.getTime() + 10*60000);
+                }
+                // mark chosen
+                const $chosenBtn = container.find(`button[data-session="${chosen}"]`);
+                if ($chosenBtn.length) { $chosenBtn.removeClass('btn-outline-secondary').addClass('btn-primary'); $('#selectedSession').val(chosen); }
+            }
+
+            generateSessions();
+
+            // Load saved attendance for current selection and apply to radios
+            function loadAttendance() {
+                const date = $('#inputDate').val();
+                const session = parseInt($('#selectedSession').val() || 0);
+                const groupId = $('#selectGroup').val();
+                const subjectId = $('#selectSubject').val();
+                if (!date || groupId == null || subjectId == null) return;
+                $.getJSON('/Dashboard/GetAttendance', { date: date, session: session, groupId: groupId, subjectId: subjectId }, function(data) {
+                    // data: array of { StudentId, Status }
+                    // For each student row set the radio accordingly
+                    data.forEach(function(rec){
+                        const sid = rec.StudentId || rec.studentId || rec.studentID;
+                        const status = rec.Status || rec.status;
+                        if (!sid) return;
+                        const prefix = `status_${sid}`;
+                        // uncheck all then check the right one
+                        $(`input[name=${prefix}]`).prop('checked', false);
+                        if (status) {
+                            $(`input[name=${prefix}][value=${status}]`).prop('checked', true);
+                        }
+                    });
+                });
+            }
+
+            // menu buttons show modals
+            $('#btnAddSubject').on('click', function () { $('#addSubjectModal').modal('show'); });
+            $('#btnAddGroup').on('click', function () { $('#addGroupModal').modal('show'); });
+            $('#btnAddStudentToGroup').on('click', function () { $('#addStudentToGroupModal').modal('show'); });
+            $('#btnAddNewStudent').on('click', function () { $('#addNewStudentModal').modal('show'); });
+            $('#btnAddTimeslot').on('click', function () { $('#addTimeslotModal').modal('show'); });
+
+            // Reset forms when modals are hidden
+            $('#addSubjectModal').on('hidden.bs.modal', function () {
+                $('#newSubjectName').val('');
+                $('#formAddSubject')[0].reset();
+            });
+
+            // Reset add group form when modal is hidden
+            $('#addGroupModal').on('hidden.bs.modal', function () {
+                $('#newGroupName').val('');
+                $('#formAddGroup')[0].reset();
+            });
+
+            // Initialize Add Student to Group modal when shown
+            $('#addStudentToGroupModal').on('show.bs.modal', function () {
+                Promise.all([
+                    // Load groups for the dropdown
+                    $.getJSON('/Dashboard/GetGroups'),
+                    // Load available students
+                    $.getJSON('/Dashboard/GetAvailableStudents'),
+                    // Load debug state
+                    $.getJSON('/Dashboard/GetDebugState')
+                ]).then(function ([groups, students, debugState]) {
+                    console.log('Debug State:', debugState);
+
+                    // Populate groups dropdown
+                    const $groupSelect = $('#asgGroupSelect');
+                    $groupSelect.empty();
+                    $groupSelect.append($('<option>', {
+                        value: '',
+                        text: '-- Select a Group --'
+                    }));
+                    groups.forEach(function(group) {
+                        $groupSelect.append($('<option>', {
+                            value: group.id,
+                            text: group.name
+                        }));
+                    });
+
+                    // Populate students multiselect
+                    const $studentSelect = $('#asgStudentSelect');
+                    $studentSelect.empty();
+                    students.forEach(function(student) {
+                        $studentSelect.append($('<option>', {
+                            value: student.id,
+                            text: student.name + (student.email ? ` (${student.email})` : '')
+                        }));
+                    });
+
+                    // Clear any previous selections
+                    $groupSelect.val('');
+                    $studentSelect.val([]);
+                }).catch(function(error) {
+                    console.error('Error loading modal data:', error);
+                    alert('Failed to load groups or students. Please try again.');
+                });
+            });
+
+            // Wire up Add Student to Group form
+            $('#formAddStudentToGroup').on('submit', function(e) {
+                e.preventDefault();
+                
+                const groupId = $('#asgGroupSelect').val();
+                const studentIds = $('#asgStudentSelect').val();
+                
+                if (!groupId) {
+                    alert('Please select a group');
+                    return;
+                }
+                
+                if (!studentIds || studentIds.length === 0) {
+                    alert('Please select at least one student');
+                    return;
+                }
+
+                const $submitBtn = $(this).find('button[type="submit"]');
+                const originalText = $submitBtn.text();
+                $submitBtn.prop('disabled', true).text('Adding...');
+
+                // Get debug state before submission
+                $.getJSON('/Dashboard/GetDebugState').then(function(debugStateBefore) {
+                    console.log('State before adding students:', debugStateBefore);
+                    
+                    const payload = {
+                        GroupId: parseInt(groupId),
+                        StudentIds: studentIds.map(id => parseInt(id))
+                    };
+
+                    console.log('Adding students to group:', payload);
+
+                    $.ajax({
+                        url: '/Dashboard/AddStudentToGroup',
+                        method: 'POST',
+                        contentType: 'application/json',
+                        data: JSON.stringify(payload),
+                        success: function(response) {
+                            console.log('AddStudentToGroup response:', response);
+                            
+                            // Get debug state after submission
+                            $.getJSON('/Dashboard/GetDebugState').then(function(debugStateAfter) {
+                                console.log('State after adding students:', debugStateAfter);
+                                
+                                if (response.success) {
+                                    // Clear the form
+                                    $('#asgGroupSelect').val('');
+                                    $('#asgStudentSelect').val([]);
+                                    
+                                    // Hide the modal
+                                    $('#addStudentToGroupModal').modal('hide');
+                                    
+                                    // Refresh student list if the current group is the one we just added to
+                                    const currentGroupId = $('#selectGroup').val();
+                                    if (currentGroupId && parseInt(currentGroupId) === parseInt(groupId)) {
+                                        loadStudents(currentGroupId).then(() => {
+                                            loadAttendance();
+                                        });
+                                    }
+                                } else {
+                                    const errorMsg = response.error || 'Unknown error occurred';
+                                    console.error('Failed to add students:', errorMsg);
+                                    alert('Failed to add students to group: ' + errorMsg);
+                                }
+                            });
+                        },
+                        error: function(xhr, status, error) {
+                            console.error('AJAX error:', { status, error, response: xhr.responseText });
+                            alert('Failed to add students to group: ' + (error || 'Unknown error. Check browser console for details.'));
+                        },
+                        complete: function() {
+                            $submitBtn.prop('disabled', false).text(originalText);
+                        }
+                    });
+                });
+            });
+
+            // Add Teacher / Export / Statistics handlers
+            $('#btnAddTeacher').on('click', function () { $('#addTeacherModal').modal('show'); });
+            $('#btnExportPdf').on('click', function () { $('#exportModal').modal('show');
+                // populate export selects
+                $.getJSON('/Dashboard/GetGroups', function (data) { var $g = $('#exportGroup'); $g.empty().append($('<option/>').val('').text('')); $.each(data, function(i,it){ $g.append($('<option/>').val(it.id).text(it.name)); }); });
+                $.getJSON('/Dashboard/GetSubjects', function (data) { var $s = $('#exportSubject'); $s.empty().append($('<option/>').val('').text('')); $.each(data, function(i,it){ $s.append($('<option/>').val(it.id).text(it.name)); }); });
+            });
+            $('#btnStats').on('click', function () { window.location = '/Dashboard/Statistics'; });
+
+            // wire add subject form
+            $('#formAddSubject').on('submit', function (e) {
+                e.preventDefault();
+                
+                // Clear previous error
+                $('#addSubjectError').hide().text('');
+                
+                const name = $('#newSubjectName').val().trim();
+                if (!name) {
+                    $('#addSubjectError').show().text('Subject name is required');
+                    return;
+                }
+
+                const $submitBtn = $(this).find('button[type="submit"]');
+                const originalText = $submitBtn.text();
+                $submitBtn.prop('disabled', true).text('Adding...');
+
+                // Store form and modal references
+                const $form = $(this);
+                const $modal = $('#addSubjectModal');
+
+                $.ajax({ 
+                    url: '/Dashboard/AddSubject', 
+                    method: 'POST', 
+                    contentType: 'application/json', 
+                    data: JSON.stringify({ Name: name }), 
+                    success: function (res) {
+                        if (res && res.success && res.id) {
+                            // First clear and hide modal
+                            $form[0].reset();
+                            $modal.modal('hide');
+                            
+                            // Then update subjects dropdown and select new one
+                            loadSubjects(res.id).then(function(newId) {
+                                if (newId) {
+                                    const $select = $('#selectSubject');
+                                    $select.val(newId);
+                                    $select.trigger('change'); // Ensure change handlers run
+                                }
+                            });
+                        } else {
+                            $('#addSubjectError').show().text('Failed to add subject: Invalid response from server');
+                        }
+                    },
+                    error: function(xhr, status, error) {
+                        $('#addSubjectError').show().text('Failed to add subject: ' + (error || 'Unknown error'));
+                    },
+                    complete: function() {
+                        $submitBtn.prop('disabled', false).text(originalText);
+                    }
+                });
+            });
+
+            // wire add group
+            $('#formAddGroup').on('submit', function (e) {
+                e.preventDefault();
+                const name = $('#newGroupName').val();
+                $.ajax({ 
+                    url: '/Dashboard/AddGroup', 
+                    method: 'POST', 
+                    contentType: 'application/json', 
+                    data: JSON.stringify({ Name: name }), 
+                    success: function (res) {
+                        if (res && res.success) {
+                            // Clear the form
+                            $('#newGroupName').val('');
+                            // Hide modal
+                            $('#addGroupModal').modal('hide');
+                            // Load groups and select the new one
+                            loadGroups(res.id);
+                        } else {
+                            alert('Failed to add group: Invalid response from server');
+                        }
+                    }, 
+                    error: function(xhr, status, error) { 
+                        alert('Failed to add group: ' + (error || 'Unknown error')); 
+                    } 
+                });
+            });
+
+            // wire add new student
+            $('#formAddNewStudent').on('submit', function (e) {
+                e.preventDefault();
+
+                const payload = {
+                    Name: $('#newStudentName').val(),
+                    Email: $('#newStudentEmail').val(),
+                    Avatar: $('#newStudentAvatar').val()
+                };
+
+                const $submitBtn = $(this).find('button[type="submit"]');
+                const originalText = $submitBtn.text();
+                $submitBtn.prop('disabled', true).text('Adding...');
+
+                // Store form and modal references
+                const $form = $(this);
+                const $modal = $('#addNewStudentModal');
+
+                $.ajax({
+                    url: '/Dashboard/AddNewStudent',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(payload),
+                    success: function (res) {
+                        if (res && res.success) {
+                            // Clear form
+                            $form[0].reset();
+                            // Hide modal
+                            $modal.modal('hide');
+                            // Reload students for current group
+                            const currentGroup = $('#selectGroup').val();
+                            if (currentGroup) {
+                                loadStudents(currentGroup);
+                            }
+                        } else {
+                            alert('Failed to add student: ' + (res.error || 'Unknown error'));
+                        }
+                    },
+                    error: function (xhr, status, error) {
+                        alert('Failed to add student: ' + (error || 'Unknown error'));
+                    },
+                    complete: function () {
+                        $submitBtn.prop('disabled', false).text(originalText);
+                    }
+                });
+            });
+
+            // wire add teacher
+            $('#formAddTeacher').on('submit', function (e) {
+                e.preventDefault();
+                const payload = {
+                    Name: $('#teacherName').val(),
+                    Description: $('#teacherDescription').val(),
+                    Email: $('#teacherEmail').val(),
+                    Phone: $('#teacherPhone').val(),
+                    Avatar: $('#teacherAvatar').val(),
+                    Password: $('#teacherPassword').val()
+                };
+                $.ajax({ url: '/Dashboard/AddTeacher', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload), success: function (res) {
+                    $('#addTeacherModal').modal('hide');
+                    // optionally refresh teacher lists
+                } });
+            });
+
+            // wire export
+            $('#formExport').on('submit', function (e) {
+                e.preventDefault();
+                const payload = { Type: $('#exportType').val(), GroupId: $('#exportGroup').val() || null, SubjectId: $('#exportSubject').val() || null };
+                $.ajax({ url: '/Dashboard/Export', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload), success: function (res) {
+                    $('#exportModal').modal('hide');
+                    // TODO: handle file download if provided; for now show simple alert
+                    alert('Export request submitted');
+                } });
+            });
+
+            // initial load
+            Promise.all([
+                loadSubjects(),
+                loadGroups()
+            ]).then(([subjectId, groupId]) => {
+                if (groupId) {
+                    loadStudents(groupId).then(() => {
+                        loadAttendance();
+                    });
+                }
+            });
+        });
+    </script>
+}
